@@ -109,8 +109,16 @@
     function Remove-StaleItem($path, $mode) {
         $isDir = (Get-Item -LiteralPath $path -Force -ErrorAction Stop) -is [IO.DirectoryInfo]
         if ($mode -eq 'delete') {
-            # Neither call follows links.
-            if ($isDir) { [IO.Directory]::Delete($path, $true) } else { [IO.File]::Delete($path) }
+            if (-not $isDir) { [IO.File]::Delete($path); return }
+            # Remove links first (only the link, not its target): .NET fails on a folder with a junction inside.
+            $todo = New-Object System.Collections.Stack
+            $todo.Push((Get-Item -LiteralPath $path -Force -ErrorAction Stop))
+            while ($todo.Count) {
+                foreach ($c in $todo.Pop().GetFileSystemInfos()) {
+                    if (Test-Link $c) { $c.Delete() } elseif ($c -is [IO.DirectoryInfo]) { $todo.Push($c) }
+                }
+            }
+            [IO.Directory]::Delete($path, $true)
             return
         }
         # Network drives have no Recycle Bin, so Windows would delete for good.
